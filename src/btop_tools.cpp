@@ -212,113 +212,73 @@ namespace Term {
 namespace Tools {
 
 	string replace_ascii_control(string str, const char replacement) {
-		if (str.empty())
-			return str;
-		const char* str_data = &str.data()[0];
-		size_t w_len = 1 + std::mbstowcs(nullptr, str_data, 0);
-		if (w_len <= 1)	{
-			std::ranges::for_each(str, [&replacement](char& c) { if (c < 0x20) c = replacement; });
-			return str;
+		for (auto& ch : str) {
+			if (static_cast<unsigned char>(ch) < 0x20) ch = replacement;
 		}
-		vector<wchar_t> w_str(w_len);
-		std::mbstowcs(&w_str[0], str_data, w_len);
-		for (size_t i = 0; i < w_str.size() - 1; i++) {
-			if (widechar_wcwidth(w_str[i]) > 1)
-				continue;
-			if (w_str[i] < 0x20)
-				w_str[i] = replacement;
-		}
-		size_t bytes = std::wcstombs(nullptr, w_str.data(), 0);
-		if (bytes == static_cast<size_t>(-1))
-			return str;
-		str.resize(bytes);
-		std::wcstombs(&str[0], &w_str[0], bytes);
-
 		return str;
+	}
+
+	namespace {
+		// Count columns from UTF-8 code points, including those outside the UTF-16 BMP.
+		int next_width(std::string_view text, size_t& offset) {
+			const auto first = static_cast<unsigned char>(text[offset++]);
+			if (first < 0x80) return widechar_wcwidth(first);
+
+			const int trailing = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+			if (first < 0xc2 or first > 0xf4 or std::cmp_greater(trailing, text.size() - offset)) return 1;
+			uint32_t point = first & (0x7f >> (trailing + 1));
+			for (int i = 0; i < trailing; ++i) {
+				const auto next = static_cast<unsigned char>(text[offset + i]);
+				if ((next & 0xc0) != 0x80) return 1;
+				point = (point << 6) | (next & 0x3f);
+			}
+			constexpr std::array minimum{0u, 0x80u, 0x800u, 0x10000u};
+			if (point < minimum[trailing] or point > 0x10ffff or (point >= 0xd800 and point <= 0xdfff)) return 1;
+			offset += trailing;
+			return widechar_wcwidth(point);
+		}
 	}
 
 	size_t wide_ulen(const std::string_view str) {
-		if (str.empty())
-			return 0;
-		unsigned int chars = 0;
-
-		const char* str_data = &str.data()[0];
-			size_t w_len = 1 + std::mbstowcs(nullptr, str_data, 0);
-		if (w_len <= 1)
-			return ulen(str);
-		vector<wchar_t> w_str(w_len);
-		std::mbstowcs(&w_str[0], str_data, w_len);
-
-		for (auto c : w_str) {
-			chars += widechar_wcwidth(c);
-		}
-
-		return chars;
-	}
-
-	size_t wide_ulen(const vector<wchar_t> w_str) {
-		unsigned int chars = 0;
-
-		for (auto c : w_str) {
-			chars += widechar_wcwidth(c);
-		}
-
-		return chars;
+		size_t cols = 0;
+		for (size_t offset = 0; offset < str.size();)
+			cols += next_width(str, offset);
+		return cols;
 	}
 
 	string uresize(string str, const size_t len, bool wide) {
-		if (len < 1 or str.empty())
-			return "";
-
-		if (wide) {
-			const char* str_data = &str.data()[0];
-			size_t w_len = 1 + std::mbstowcs(nullptr, str_data, 0);
-			if (w_len <= 1)
-				return uresize(str, len, false);
-			vector<wchar_t> w_str(w_len);
-			std::mbstowcs(&w_str[0], str_data, w_len);
-
-			while (wide_ulen(w_str) > len) w_str.pop_back();
-
-			string n_str;
-			n_str.resize(w_str.size());
-			std::wcstombs(&n_str[0], &w_str[0], w_str.size());
-
-			return n_str;
-		}
-		else {
-			for (size_t x = 0, i = 0; i < str.size(); i++) {
-				if ((static_cast<unsigned char>(str.at(i)) & 0xC0) != 0x80) x++;
-				if (x >= len + 1) {
-					str.resize(i);
-					break;
-				}
+		if (len < 1 or str.empty()) return {};
+		size_t cols = 0;
+		for (size_t offset = 0; offset < str.size();) {
+			const auto start = offset;
+			if (wide) {
+				cols += next_width(str, offset);
 			}
-		}
-		str.shrink_to_fit();
-		return str;
-	}
-
-	string luresize(string str, const size_t len, bool wide) {
-		if (len < 1 or str.empty())
-			return "";
-
-		for (size_t x = 0, last_pos = 0, i = str.size() - 1; i > 0 ; i--) {
-			if (wide and static_cast<unsigned char>(str.at(i)) > 0xef) {
-				x += 2;
-				last_pos = max((size_t)0, i - 1);
+			else {
+				if ((static_cast<unsigned char>(str[offset]) & 0xc0) != 0x80) ++cols;
+				++offset;
 			}
-			else if ((static_cast<unsigned char>(str.at(i)) & 0xC0) != 0x80) {
-				x++;
-				last_pos = i;
-			}
-			if (x >= len) {
-				str = str.substr(last_pos);
-				str.shrink_to_fit();
+			if (cols > len) {
+				str.resize(start);
 				break;
 			}
 		}
 		return str;
+	}
+
+	string luresize(string str, const size_t len, bool wide) {
+		if (len < 1 or str.empty()) return {};
+		size_t cols = 0;
+		size_t start = str.size();
+		while (start > 0) {
+			size_t next = start - 1;
+			while (next > 0 and (static_cast<unsigned char>(str[next]) & 0xc0) == 0x80) --next;
+			auto offset = next;
+			cols += wide ? next_width(str, offset) : 1;
+			if (cols > len) break;
+			start = next;
+		}
+		return str.substr(start);
 	}
 
 	string s_replace(const string& str, const string& from, const string& to) {
@@ -344,51 +304,27 @@ namespace Tools {
 	}
 
 	string ljust(string str, const size_t x, bool utf, bool wide, bool limit) {
-		if (utf) {
-			if (limit and ulen(str, wide) > x)
-				return uresize(str, x, wide);
-
-			return str + string(max((int)(x - ulen(str)), 0), ' ');
-		}
-		else {
-			if (limit and str.size() > x) {
-				str.resize(x);
-				return str;
-			}
-			return str + string(max((int)(x - str.size()), 0), ' ');
-		}
+		const auto length = utf ? ulen(str, wide) : str.size();
+		if (limit and length > x)
+			return utf ? uresize(std::move(str), x, wide) : str.substr(0, x);
+		const auto padding = length < x and std::in_range<int>(x) ? x - length : 0;
+		return str + string(padding, ' ');
 	}
 
 	string rjust(string str, const size_t x, bool utf, bool wide, bool limit) {
-		if (utf) {
-			if (limit and ulen(str, wide) > x)
-				return uresize(str, x, wide);
-
-			return string(max((int)(x - ulen(str)), 0), ' ') + str;
-		}
-		else {
-			if (limit and str.size() > x) {
-				str.resize(x);
-				return str;
-			};
-			return string(max((int)(x - str.size()), 0), ' ') + str;
-		}
+		const auto length = utf ? ulen(str, wide) : str.size();
+		if (limit and length > x)
+			return utf ? uresize(std::move(str), x, wide) : str.substr(0, x);
+		const auto padding = length < x and std::in_range<int>(x) ? x - length : 0;
+		return string(padding, ' ') + str;
 	}
 
 	string cjust(string str, const size_t x, bool utf, bool wide, bool limit) {
-		if (utf) {
-			if (limit and ulen(str, wide) > x)
-				return uresize(str, x, wide);
-
-			return string(max((int)ceil((double)(x - ulen(str)) / 2), 0), ' ') + str + string(max((int)floor((double)(x - ulen(str)) / 2), 0), ' ');
-		}
-		else {
-			if (limit and str.size() > x) {
-				str.resize(x);
-				return str;
-			}
-			return string(max((int)ceil((double)(x - str.size()) / 2), 0), ' ') + str + string(max((int)floor((double)(x - str.size()) / 2), 0), ' ');
-		}
+		const auto length = utf ? ulen(str, wide) : str.size();
+		if (limit and length > x)
+			return utf ? uresize(std::move(str), x, wide) : str.substr(0, x);
+		const auto padding = length < x and std::in_range<int>(x) ? x - length : 0;
+		return string((padding + 1) / 2, ' ') + str + string(padding / 2, ' ');
 	}
 
 	string trans(const string& str) {

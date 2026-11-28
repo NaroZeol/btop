@@ -171,7 +171,6 @@ namespace Tools {
 	};
 
 	size_t wide_ulen(const std::string_view str);
-	size_t wide_ulen(const vector<wchar_t> w_str);
 
 	//* Return number of UTF8 characters in a string (wide=true for column size needed on terminal)
 	inline size_t ulen(const std::string_view str, bool wide = false) {

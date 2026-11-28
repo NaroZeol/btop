@@ -174,3 +174,12 @@ INSTANTIATE_TEST_SUITE_P(
 		FloatingHumanizerTest,
 		testing::ValuesIn(humanizer_rounding_cases)
 );
+
+TEST(tools, unicode_terminal_columns) {
+	EXPECT_EQ(Tools::wide_ulen("A中😀e\u0301"), 6u);
+	EXPECT_EQ(Tools::uresize("A中😀", 4, true), "A中");
+	EXPECT_EQ(Tools::luresize("中😀A", 3, true), "😀A");
+	EXPECT_EQ(Tools::cjust("中", 4, true, true), " 中 ");
+	EXPECT_EQ(Tools::rjust("GPU", static_cast<size_t>(-1)), "GPU");
+	EXPECT_EQ(Tools::wide_ulen(std::string_view{"abc123", 3}), 3u);
+}
