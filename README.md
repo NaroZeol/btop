@@ -31,6 +31,7 @@
 * [Screenshots](#screenshots)
 * [Keybindings](#help-menu)
 * [Installation Linux/macOS](#installation)
+* [Compilation Windows](#compilation-windows)
 * [Compilation Linux](#compilation-linux)
 * [Compilation macOS](#compilation-macos-osx)
 * [Compilation FreeBSD](#compilation-freebsd)
@@ -450,6 +451,43 @@ See [GPU compatibility](#gpu-compatibility) section for more about compiling wit
   ```bash
   brew install btop
   ```
+
+## Compilation Windows
+
+1. **Install build dependencies**
+
+   Cross-compilation from WSL or Linux requires CMake 3.25 or later, Ninja and
+   the x86-64 [LLVM-MinGW UCRT toolchain](https://github.com/mstorsjo/llvm-mingw/releases).
+   Add the toolchain's `bin` directory to your build shell's `PATH`.
+
+2. **Compile**
+
+   ```bash
+   cmake -B build/windows -G Ninja \
+     -DCMAKE_TOOLCHAIN_FILE=cmake/windows-mingw.cmake \
+     -DCMAKE_BUILD_TYPE=Release -DBTOP_STATIC=ON -DBUILD_TESTING=OFF
+   cmake --build build/windows
+   ```
+
+3. **Install**
+
+   ```bash
+   cmake --install build/windows --prefix build/windows/package
+   ```
+
+   Run `btop.exe` from the package's `bin` directory in Windows Terminal.
+   To run `btop` by name, copy the executable to a directory on PowerShell's
+   `PATH`. For the bundled themes, keep `share/btop/themes` relative to the
+   package's `bin` directory or copy the themes into a `btop-themes`
+   directory next to the executable.
+
+Configuration and logs are stored under `%LOCALAPPDATA%\btop`. Use
+`btop --config C:\path\to\test.conf` to try a separate configuration.
+
+The Windows build supports CPU, memory, page file, disk, network and process
+monitoring. GPU monitoring uses NVIDIA's NVML library. CPU temperature, Intel
+and AMD GPU metrics, and POSIX process signals are currently unavailable.
+The process command column shows the executable path when Windows grants access.
 
 ## Compilation Linux
 
