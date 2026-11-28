@@ -16,7 +16,9 @@ indent = tab
 tab-size = 4
 */
 
+#ifndef _WIN32
 #include <sys/resource.h>
+#endif
 #include <filesystem>
 #include <fstream>
 #include <ranges>
@@ -94,12 +96,15 @@ namespace Gpu {
 #endif
 
 namespace Proc {
+#ifndef _WIN32
 bool set_priority(pid_t pid, int priority) {
   if (setpriority(PRIO_PROCESS, pid, priority) == 0) {
     return true;
   }
   return false;
 }
+
+#endif
 
 	void proc_sorter(vector<proc_info>& proc_vec, const string& sorting, bool reverse, bool tree) {
 		if (reverse) {

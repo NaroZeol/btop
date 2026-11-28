@@ -162,6 +162,23 @@ namespace Term {
 //? --------------------------------------------------- FUNCTIONS -----------------------------------------------------
 
 namespace Tools {
+	inline std::filesystem::path path_from_utf8(std::string_view text) {
+#ifdef _WIN32
+		return std::filesystem::path(std::u8string(text.begin(), text.end()));
+#else
+		return std::filesystem::path(text);
+#endif
+	}
+
+	inline std::string path_to_utf8(const std::filesystem::path& path) {
+#ifdef _WIN32
+		const auto text = path.u8string();
+		return std::string(text.begin(), text.end());
+#else
+		return path.string();
+#endif
+	}
+
 	constexpr auto SSmax = std::numeric_limits<std::streamsize>::max();
 
 	class MyNumPunct : public std::numpunct<char> {

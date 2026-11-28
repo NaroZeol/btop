@@ -957,6 +957,7 @@ namespace Cpu {
 			}
 		}
 
+#ifndef _WIN32
 		//? Load average
 		if (cy < b_height - 1 and cc <= b_columns) {
 			cy = b_height - 2 - n_gpus_to_show;
@@ -971,6 +972,8 @@ namespace Cpu {
 			int len = load_avg_pre.size() + load_avg.size();
 			out += Mv::to(b_y + cy, b_x + 1) + string(max(b_width - len - 2, 0), ' ') + Theme::c("main_fg") + Fx::b + load_avg_pre + Fx::ub + load_avg;
 		}
+
+#endif
 
 	#ifdef GPU_SUPPORT
 		//? Gpu brief info
@@ -1715,7 +1718,9 @@ namespace Proc {
 		auto& graph_symbol = (tty_mode ? "tty" : Config::getS("graph_symbol_proc"));
 		auto& graph_bg = Symbols::graph_symbols.at((graph_symbol == "default" ? Config::getS("graph_symbol") + "_up" : graph_symbol + "_up")).at(6);
 		auto mem_bytes = Config::getB("proc_mem_bytes");
+#ifndef _WIN32
 		auto vim_keys = Config::getB("vim_keys");
+#endif
 		auto show_graphs = Config::getB("proc_cpu_graphs");
 		const auto pause_proc_list = Config::getB("pause_proc_list");
 		auto follow_process = Config::getB("follow_process");
@@ -1850,6 +1855,11 @@ namespace Proc {
 					if (alive and selected == 0) Input::mouse_mappings["t"] = {d_y, mouse_x, 1, 9};
 					mouse_x += 11;
 				}
+#ifdef _WIN32
+				out += title_left + hi_color + Fx::b + 'N' + t_color + " priority" + Fx::ub + title_right;
+				if (alive and selected == 0) Input::mouse_mappings["N"] = {d_y, mouse_x, 1, 10};
+				mouse_x += 12;
+#else
 				out += title_left + hi_color + Fx::b + (vim_keys ? 'K' : 'k') + t_color + "ill" + Fx::ub + title_right
 					+ title_left + hi_color + Fx::b + 's' + t_color + "ignals" + Fx::ub + title_right
 					+ title_left + hi_color + Fx::b + 'N' + t_color + "ice" + Fx::ub + title_right;
@@ -1861,6 +1871,7 @@ namespace Proc {
 					Input::mouse_mappings["N"] = {d_y, mouse_x, 1, 5};
 				    mouse_x += 7;
 				}
+#endif
 				if (width > 77) {
 				    fmt::format_to(std::back_inserter(out), "{}{}{}{}{}{}{}{}",
 				    	title_left, follow_process ? Fx::b : "",
@@ -1880,7 +1891,11 @@ namespace Proc {
 				if (item_fit >= 5) out += cjust("Parent:", item_width);
 				if (item_fit >= 6) out += cjust("User:", item_width);
 				if (item_fit >= 7) out += cjust("Threads:", item_width);
+#ifdef _WIN32
+				if (item_fit >= 8) out += cjust("Priority:", item_width);
+#else
 				if (item_fit >= 8) out += cjust("Nice:", item_width);
+#endif
 
 
 				//? Command line
@@ -1961,6 +1976,11 @@ namespace Proc {
 				if (selected > 0) Input::mouse_mappings["t"] = {y + height - 1, mouse_x, 1, 9};
 				mouse_x += 11;
 			}
+#ifdef _WIN32
+			out += title_left_down + Fx::b + hi_color + 'N' + t_color + " priority" + Fx::ub + title_right_down;
+			if (selected > 0) Input::mouse_mappings["N"] = {y + height - 1, mouse_x, 1, 10};
+			mouse_x += 12;
+#else
 			if (width > 55) {
 				out += title_left_down + Fx::b + hi_color + (vim_keys ? 'K' : 'k') + t_color + "ill" + Fx::ub + title_right_down;
 				if (selected > 0) Input::mouse_mappings[vim_keys ? "K" : "k"] = {y + height - 1, mouse_x, 1, 4};
@@ -1972,6 +1992,7 @@ namespace Proc {
 		    out += title_left_down + Fx::b + hi_color + 'N' + t_color + "ice" + Fx::ub + title_right_down;
 		    if (selected > 0) Input::mouse_mappings["N"] = {y + height -1, mouse_x, 1, 5};
 			mouse_x += 6;
+#endif
 			if (width > 72) {
 			    fmt::format_to(std::back_inserter(out), "{}{}{}{}{}{}{}{}",
 			    	title_left_down, follow_process ? Fx::b : "",
@@ -2021,7 +2042,11 @@ namespace Proc {
 			if (item_fit >= 5) out += cjust(detailed.parent, item_width, true);
 			if (item_fit >= 6) out += cjust(detailed.entry.user, item_width, true);
 			if (item_fit >= 7) out += cjust(to_string(detailed.entry.threads), item_width);
+#ifdef _WIN32
+			if (item_fit >= 8) out += cjust(string(Proc::priority_name(detailed.entry.p_nice)), item_width);
+#else
 			if (item_fit >= 8) out += cjust(to_string(detailed.entry.p_nice), item_width);
+#endif
 
 
 			const double mem_p = detailed.mem_bytes.back() * 100.0 / totalMem;

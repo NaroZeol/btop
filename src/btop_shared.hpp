@@ -30,12 +30,14 @@ tab-size = 4
 #include <unordered_map>
 #include <vector>
 
+#ifndef _WIN32
 #include <unistd.h>
 
 // From `man 3 getifaddrs`: <net/if.h> must be included before <ifaddrs.h>
 // clang-format off
 #include <net/if.h>
 #include <ifaddrs.h>
+#endif
 // clang-format on
 
 #if defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
@@ -70,7 +72,10 @@ namespace Global {
 	extern atomic<bool> resized;
 	extern string overlay;
 	extern string clock;
+#ifndef _WIN32
 	extern uid_t real_uid, set_uid;
+#endif
+	extern atomic<bool> should_quit, reload_conf;
 	extern atomic<bool> init_conf;
 }
 
@@ -181,6 +186,10 @@ namespace Gpu {
 		// vector<proc_info> compute_processes = {};
 	};
 
+#ifdef _WIN32
+	void init();
+	void shutdown();
+#else
 	namespace Nvml {
 		extern bool shutdown();
 	}
@@ -195,6 +204,7 @@ namespace Gpu {
 		extern bool shutdown();
 	}
 	#endif
+#endif
 
 	//* Collect gpu stats and temperatures
     auto collect(bool no_update = false) -> vector<gpu_info>&;
@@ -338,6 +348,7 @@ namespace Net {
 		bool connected{};
 	};
 
+#ifndef _WIN32
 	class IfAddrsPtr {
 		struct ifaddrs* ifaddr;
 		int status;
@@ -352,6 +363,7 @@ namespace Net {
 		[[nodiscard]] constexpr auto get() -> struct ifaddrs* { return ifaddr; }
 		[[nodiscard]] constexpr auto get_status() const noexcept -> int { return status; };
 	};
+#endif
 
 	extern std::unordered_map<string, net_info> current_net;
 
@@ -434,8 +446,22 @@ namespace Proc {
 		vector<tree_proc> children;
 	};
 
+#ifdef _WIN32
+	struct action_target {
+		int pid;
+		uint64_t created{};
+		int priority{};
+		string name;
+	};
+
+	action_target get_action_target(int pid);
+	std::string_view priority_name(int priority);
+	int set_priority(const action_target& target, int priority);
+	int terminate(const action_target& target);
+#else
 	//* Change priority (nice) of pid, returns true on success otherwise false
 	bool set_priority(pid_t pid, int priority);
+#endif
 
 	//* Sort vector of proc_info's
 	void proc_sorter(vector<proc_info>& proc_vec, const string& sorting, bool reverse, bool tree = false);

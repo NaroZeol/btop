@@ -24,8 +24,10 @@
 #include <fmt/chrono.h>
 #include <fmt/format.h>
 #include <fmt/std.h>
+#ifndef _WIN32
 #include <sys/types.h>
 #include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -60,6 +62,7 @@ namespace Logger {
 			return !errc;
 		}
 
+#ifndef _WIN32
 		class DropPrivilegeGuard {
 		private:
 			uid_t saved_euid {};
@@ -88,6 +91,7 @@ namespace Logger {
 			DropPrivilegeGuard(const DropPrivilegeGuard&) = delete;
 			DropPrivilegeGuard& operator=(const DropPrivilegeGuard&) = delete;
 		};
+#endif
 	} // namespace
 
 	void init(const fs::path& path) {
@@ -140,7 +144,9 @@ namespace Logger {
 				msg
 			);
 
+#ifndef _WIN32
 			DropPrivilegeGuard privilege_guard {};
+#endif
 
 			auto& path = state.path.value();
 			if (!rotate_log_file(path)) {

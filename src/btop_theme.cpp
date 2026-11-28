@@ -18,7 +18,6 @@ tab-size = 4
 
 #include <cmath>
 #include <fstream>
-#include <unistd.h>
 #include <algorithm>
 
 #include "btop_config.hpp"
@@ -386,15 +385,14 @@ namespace Theme {
 		}
 
 		//* Load a .theme file from disk
-		auto loadFile(const string& filename) {
-			const fs::path filepath = filename;
+		auto loadFile(const fs::path& filepath) {
 			if (not fs::exists(filepath))
 				return Default_theme;
 
 			std::ifstream themefile(filepath);
 			if (themefile.good()) {
 				std::unordered_map<string, string> theme_out;
-				Logger::debug("Loading theme file: {}", filename);
+				Logger::debug("Loading theme file: {}", Tools::path_to_utf8(filepath));
 				while (not themefile.bad()) {
 					if (themefile.peek() == '#') {
 						themefile.ignore(SSmax, '\n');
@@ -434,27 +432,31 @@ namespace Theme {
 		//? Priority: custom_theme_dir -> user_theme_dir -> theme_dir
 		for (const auto& path : { custom_theme_dir, user_theme_dir, theme_dir } ) {
 			if (path.empty()) continue;
-			for (auto& file : fs::directory_iterator(path)) {
-				if (file.path().extension() == ".theme" and access(file.path().c_str(), R_OK) != -1 and not v_contains(themes, file.path().c_str())) {
-					themes.push_back(file.path().c_str());
+			std::error_code error;
+			for (auto file = fs::directory_iterator(path, error); not error and file != fs::directory_iterator(); file.increment(error)) {
+				const auto& theme_path = file->path();
+				const auto utf8_path = Tools::path_to_utf8(theme_path);
+				if (theme_path.extension() == ".theme" and not v_contains(themes, utf8_path) and std::ifstream(theme_path).good()) {
+					themes.push_back(utf8_path);
 				}
 			}
 		}
 
 		//? Sort themes alphabetically
 		std::stable_sort(themes.begin() + 2, themes.end(), [](const string& a, const string& b) {
-			return fs::path(a).filename().string() < fs::path(b).filename().string();
+			return Tools::path_from_utf8(a).filename() < Tools::path_from_utf8(b).filename();
 		});
 
 	}
 
 	void setTheme() {
 		const auto& theme = Config::getS("color_theme");
-		const auto theme_cfg_path = fs::path(theme);
+		const auto theme_cfg_path = Tools::path_from_utf8(theme);
 		fs::path theme_path;
-		for (const fs::path p : themes) {
+		for (const auto& entry : themes) {
+			const auto p = Tools::path_from_utf8(entry);
 			//? Check for match by full path, filename, stem or legacy absolute path
-			if (p == theme or p.filename() == theme or p.stem() == theme or (theme_cfg_path.is_absolute() and theme_cfg_path.filename() == p.filename())) {
+			if (p == theme_cfg_path or p.filename() == theme_cfg_path or p.stem() == theme_cfg_path or (theme_cfg_path.is_absolute() and theme_cfg_path.filename() == p.filename())) {
 				theme_path = p;
 				break;
 			}

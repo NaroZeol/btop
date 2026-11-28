@@ -30,7 +30,11 @@ tab-size = 4
 
 #include <fmt/base.h>
 #include <fmt/core.h>
+#ifdef _WIN32
+#include "windows/btop_windows.hpp"
+#else
 #include <sys/statvfs.h>
+#endif
 
 #include "btop_config.hpp"
 #include "btop_log.hpp"
@@ -379,7 +383,11 @@ namespace Config {
 		{"rsmi_measure_pcie_speeds", true},
 		{"gpu_mirror_graph", true},
 	#endif
+		#ifdef _WIN32
+		{"terminal_sync", false},
+#else
 		{"terminal_sync", true},
+#endif
 		{"save_config_on_exit", true},
 		{"disable_mouse", false},
 	};
@@ -405,6 +413,16 @@ namespace Config {
 	// Returns a valid config dir or an empty optional
 	// The config dir might be read only, a warning is printed, but a path is returned anyway
 	[[nodiscard]] std::optional<fs::path> get_config_dir() noexcept {
+#ifdef _WIN32
+		const auto base = Win::get_local_appdata();
+		if (base.empty()) return std::nullopt;
+		const auto dir = base / "btop";
+		std::error_code error;
+		fs::create_directories(dir, error);
+		if (not error and fs::is_directory(dir, error)) return dir;
+		fmt::println(stderr, "Warning: Could not use configuration directory {}", Tools::path_to_utf8(dir));
+		return std::nullopt;
+#else
 		fs::path config_dir;
 		{
 			std::error_code error;
@@ -459,6 +477,7 @@ namespace Config {
 		}
 		fmt::print(stderr, "\033[0;31mWarning: \033[0mLogging is disabled, config changes are not persistent\n");
 		return {};
+#endif
 	}
 
 	bool _locked(const std::string_view name) {
@@ -840,7 +859,9 @@ namespace Config {
 	void write() {
 		if (conf_file.empty() or not write_new) return;
 		Logger::debug("Writing new config file");
+#ifndef _WIN32
 		if (geteuid() != Global::real_uid and seteuid(Global::real_uid) != 0) return;
+#endif
 		std::ofstream cwrite(conf_file, std::ios::trunc);
 		// TODO: Report error when stream is in a bad state.
 		if (cwrite.good()) {
@@ -848,6 +869,7 @@ namespace Config {
 		}
 	}
 
+#ifndef _WIN32
 	static constexpr auto get_xdg_state_dir() -> std::optional<fs::path> {
 		std::optional<fs::path> xdg_state_home;
 
@@ -874,8 +896,15 @@ namespace Config {
 		return std::nullopt;
 	}
 
+#endif
+
 	auto get_log_file() -> std::optional<fs::path> {
+#ifdef _WIN32
+		if (conf_dir.empty()) return std::nullopt;
+		return conf_dir / "btop.log";
+#else
 		return get_xdg_state_dir().transform([](auto&& state_home) -> auto { return state_home / "btop.log"; });
+#endif
 	}
 
 	auto current_config() -> std::string {

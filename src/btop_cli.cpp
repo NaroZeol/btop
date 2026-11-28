@@ -13,13 +13,12 @@
 #include <string>
 #include <string_view>
 
-#include <unistd.h>
-
 #include <fmt/base.h>
 #include <fmt/format.h>
 
 #include "btop_config.hpp"
 #include "btop_shared.hpp"
+#include "btop_tools.hpp"
 #include "config.h"
 
 using namespace std::string_view_literals;
@@ -112,7 +111,7 @@ namespace Cli {
 				}
 
 				auto arg = *it;
-				auto config_file = stdfs::path { arg };
+				auto config_file = Tools::path_from_utf8(arg);
 
 				if (stdfs::is_directory(config_file)) {
 					error("Config file can't be a directory");
@@ -161,7 +160,7 @@ namespace Cli {
 				}
 
 				auto arg = *it;
-				auto themes_dir = stdfs::path { arg };
+				auto themes_dir = Tools::path_from_utf8(arg);
 
 				if (not stdfs::is_directory(themes_dir)) {
 					error("Themes directory does not exist or is not a directory");

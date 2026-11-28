@@ -58,8 +58,9 @@ namespace Menu {
    bool redraw{true};
    int currentMenu = -1;
    msgBox messageBox;
-   int signalToSend{};
    int signalKillRet{};
+#ifndef _WIN32
+   int signalToSend{};
 
    const array<string, 32> P_Signals = {
 	   "0",
@@ -130,6 +131,8 @@ namespace Menu {
 		"29", "30", "31"
 #endif
 	};
+
+#endif
 
   std::unordered_map<string, Input::Mouse_loc> mouse_mappings;
 
@@ -211,10 +214,15 @@ namespace Menu {
 		{"E", "Collapse/expand all processes in tree view."},
 		{"%", "Toggles memory display mode in processes box."},
 		{"Selected +, -", "Expand/collapse the selected process in tree view."},
+#ifdef _WIN32
+		{"Selected t / k", "Terminate the selected Windows process."},
+		{"Selected N", "Change the selected process priority class."},
+#else
 		{"Selected t", "Terminate selected process with SIGTERM - 15."},
 		{"Selected k", "Kill selected process with SIGKILL - 9."},
 		{"Selected s", "Select or enter signal to send to process."},
 		{"Selected N", "Select new nice value for selected process."},
+#endif
 		{"", " "},
 		{"", "For bug reporting and project updates, visit:"},
 		{"", "https://github.com/aristocratos/btop"},
@@ -1012,6 +1020,7 @@ namespace Menu {
 		Switch
 	};
 
+#ifndef _WIN32
 	static int signalChoose(const string& key) {
 		static std::optional<int> s_pid;
 		static int x{};
@@ -1128,6 +1137,10 @@ namespace Menu {
 			return Closed;
 	}
 
+#else
+	static int signalChoose(const string&) { return Closed; }
+#endif
+
 	static int sizeError(const string& key) {
 		if (redraw) {
 			vector<string> cont_vec {
@@ -1150,6 +1163,7 @@ namespace Menu {
 		return NoChange;
 	}
 
+#ifndef _WIN32
 	static int signalSend(const string& key) {
 		static std::optional<int> s_pid;
 
@@ -1198,15 +1212,54 @@ namespace Menu {
 			return Closed;
 	}
 
+#else
+	static int terminateProcess(const string& key) {
+		static std::optional<Proc::action_target> target;
+		if (not target) {
+			atomic_wait(Runner::active);
+			const auto selected = Config::getI("selected_pid");
+			target = Proc::get_action_target(selected != 0 ? selected : Config::getI("detailed_pid"));
+		}
+		if (redraw) {
+			const auto title = fmt::format("Terminate PID {} ({})?", target->pid, uresize(target->name, 22, true));
+			messageBox = Menu::msgBox{55, 1, {title, "The process will be stopped immediately."}, "terminate"};
+			Global::overlay = messageBox();
+		}
+		const auto result = messageBox.input(key);
+		if (result == msgBox::Ok_Yes or result == msgBox::No_Esc) {
+			if (result == msgBox::Ok_Yes) {
+				signalKillRet = Proc::terminate(*target);
+				if (signalKillRet != 0) menuMask.set(SignalReturn);
+			}
+			messageBox.clear();
+			target.reset();
+			return Closed;
+		}
+		if (result == msgBox::Select) {
+			Global::overlay = messageBox();
+			return Changed;
+		}
+		return redraw ? Changed : NoChange;
+	}
+#endif
+
 	static int signalReturn(const string& key) {
 		if (redraw) {
 			vector<string> cont_vec;
 			cont_vec.push_back(Fx::b + Theme::g("used")[100] + "Failure:" + Theme::c("main_fg") + Fx::ub);
 			if (signalKillRet == EINVAL) {
+#ifdef _WIN32
+				cont_vec.push_back("Unsupported process priority!" + Fx::reset);
+#else
 				cont_vec.push_back("Unsupported signal!" + Fx::reset);
+#endif
 			}
 			else if (signalKillRet == EPERM) {
+#ifdef _WIN32
+				cont_vec.push_back("Insufficient permissions for this process!" + Fx::reset);
+#else
 				cont_vec.push_back("Insufficient permissions to send signal!" + Fx::reset);
+#endif
 			}
 			else if (signalKillRet == ESRCH) {
 				cont_vec.push_back("Process not found!" + Fx::reset);
@@ -1549,7 +1602,7 @@ static int optionsMenu(const string& key) {
 				if (option == "color_theme") {
 					const auto current_theme = Config::getS(option);
 					const auto it = std::ranges::find_if(optList, [&](const auto& p) {
-						return (p == current_theme or fs::path(p).filename().string() == current_theme);
+						return (p == current_theme or Tools::path_to_utf8(Tools::path_from_utf8(p).filename()) == current_theme);
 					});
 					if (it != optList.end()) i = std::distance(optList.begin(), it);
 					else i = optList.size();
@@ -1562,18 +1615,18 @@ static int optionsMenu(const string& key) {
 				else if ((key == "left" or (vim_keys and key == "h")) and --i < 0) i = optList.size() - 1;
 
 				if (option == "color_theme") {
-					const auto theme_path = fs::path(optList.at(i));
-					const auto theme_filename = theme_path.filename().string();
+					const auto theme_path = Tools::path_from_utf8(optList.at(i));
+					const auto theme_filename = Tools::path_to_utf8(theme_path.filename());
 
 					//? Check if the selected theme is the first one that matches this filename (handling shadowing)
 					const auto first_match = std::ranges::find_if(optList, [&](const string& p) {
-						return fs::path(p).filename().string() == theme_filename;
+						return Tools::path_to_utf8(Tools::path_from_utf8(p).filename()) == theme_filename;
 					});
 
 					if (first_match != optList.end() and *first_match == optList.at(i))
 						Config::set(option, theme_filename);
 					else
-						Config::set(option, theme_path.string());
+						Config::set(option, Tools::path_to_utf8(theme_path));
 
 					theme_refresh = true;
 				}
@@ -1673,7 +1726,7 @@ static int optionsMenu(const string& key) {
 			auto cy = y+9;
 			for (int c = 0, i = max(0, item_height * page); c++ < item_height and i < (int)categories[selected_cat].size(); i++) {
 				const auto& option = categories[selected_cat][i][0];
-				const auto& value = (option == "color_theme" ? fs::path(Config::getS("color_theme")).stem().string() : Config::getAsString(option));
+				const auto& value = (option == "color_theme" ? Tools::path_to_utf8(Tools::path_from_utf8(Config::getS("color_theme")).stem()) : Config::getAsString(option));
 
 				string idx_str;
 				if (c-1 == selected and selPred.test(isBrowsable)) {
@@ -1681,13 +1734,13 @@ static int optionsMenu(const string& key) {
 					int idx = 0;
 					if (option == "color_theme") {
 						const auto current_theme = Config::getS(option);
-						const auto current_theme_path = fs::path(current_theme);
+						const auto current_theme_path = Tools::path_from_utf8(current_theme);
 						const auto it = std::ranges::find_if(optList, [&](const string& p) {
-							const auto p_path = fs::path(p);
+							const auto p_path = Tools::path_from_utf8(p);
 							//? Match against full path, filename, stem or legacy absolute path
 							return p == current_theme
-								or p_path.filename() == current_theme
-								or p_path.stem() == current_theme
+								or p_path.filename() == current_theme_path
+								or p_path.stem() == current_theme_path
 								or (current_theme_path.is_absolute() and current_theme_path.filename() == p_path.filename());
 						});
 						if (it != optList.end()) idx = std::distance(optList.begin(), it);
@@ -1807,6 +1860,7 @@ static int optionsMenu(const string& key) {
 		return (redraw ? Changed : retval);
 	}
 
+#ifndef _WIN32
 	static int reniceMenu(const string& key) {
 		static std::optional<int> s_pid;
 		static int x{};
@@ -1902,16 +1956,59 @@ static int optionsMenu(const string& key) {
 			s_pid.reset();
 			return Closed;
 	}
+#else
+	static int priorityMenu(const string& key) {
+		static std::optional<Proc::action_target> target;
+		static int priority{};
+		if (not target) {
+			atomic_wait(Runner::active);
+			const auto selected = Config::getI("selected_pid");
+			target = Proc::get_action_target(selected != 0 ? selected : Config::getI("detailed_pid"));
+			priority = target->priority < 0 ? 2 : target->priority;
+		}
+		if (is_in(key, "q", "escape")) {
+			target.reset();
+			return Closed;
+		}
+		if (is_in(key, "enter", "space")) {
+			signalKillRet = Proc::set_priority(*target, priority);
+			if (signalKillRet != 0) menuMask.set(SignalReturn);
+			target.reset();
+			return Closed;
+		}
+		if (is_in(key, "up", "right", "k", "l")) priority = (priority + 1) % 5;
+		else if (is_in(key, "down", "left", "j", "h")) priority = (priority + 4) % 5;
+		else if (not redraw) return NoChange;
+
+		const int x = Term::width / 2 - 24;
+		const int y = Term::height / 2 - 4;
+		Global::overlay = Draw::createBox(x, y, 48, 8, Theme::c("hi_fg"), true, "priority")
+			+ Mv::to(y + 2, x + 1) + cjust(fmt::format("Change priority for PID {}", target->pid), 46)
+			+ Mv::to(y + 3, x + 1) + Theme::c("hi_fg") + cjust(string(Proc::priority_name(priority)), 46)
+			+ Mv::to(y + 5, x + 1) + Theme::c("main_fg") + cjust("Arrows to choose, Enter to apply, Esc to exit", 46)
+			+ Fx::reset;
+		return Changed;
+	}
+#endif
+
 
 	//* Add menus here and update enum Menus in header
 	const auto menuFunc = vector{
 		ref(sizeError),
 		ref(signalChoose),
+#ifdef _WIN32
+		ref(terminateProcess),
+#else
 		ref(signalSend),
+#endif
 		ref(signalReturn),
 		ref(optionsMenu),
 		ref(helpMenu),
+#ifdef _WIN32
+		ref(priorityMenu),
+#else
 		ref(reniceMenu),
+#endif
 		ref(mainMenu),
 	};
 	bitset<8> menuMask;
@@ -1971,7 +2068,11 @@ static int optionsMenu(const string& key) {
 
 	void show(int menu, int signal) {
 		menuMask.set(menu);
+#ifdef _WIN32
+		(void)signal;
+#else
 		signalToSend = signal;
+#endif
 		process();
 	}
 }

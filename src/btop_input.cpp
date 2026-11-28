@@ -23,7 +23,11 @@ tab-size = 4
 #include <mutex>
 #include <fmt/format.h>
 #include <signal.h>
+#ifndef _WIN32
 #include <sys/select.h>
+#else
+#include "windows/btop_windows.hpp"
+#endif
 #include <utility>
 #include <cmath>
 
@@ -82,7 +86,9 @@ namespace Input {
 		{"[24~",	"f12"}
 	};
 
+#ifndef _WIN32
 	sigset_t signal_mask;
+#endif
 	std::atomic<bool> polling (false);
 	array<int, 2> mouse_pos;
 	std::unordered_map<string, Mouse_loc> mouse_mappings;
@@ -94,6 +100,9 @@ namespace Input {
 
 	bool poll(const uint64_t timeout) {
 		atomic_lock lck(polling);
+#ifdef _WIN32
+		return Win::poll_input(input, timeout);
+#else
 		fd_set fds;
 		FD_ZERO(&fds);
 		FD_SET(STDIN_FILENO, &fds);
@@ -118,6 +127,7 @@ namespace Input {
 		}
 
 		return false;
+#endif
 	}
 
 	string get() {
@@ -204,7 +214,11 @@ namespace Input {
 	}
 
 	void interrupt() {
+#ifdef _WIN32
+		Win::interrupt_input();
+#else
 		kill(getpid(), SIGUSR1);
+#endif
 	}
 
 	void clear() {
@@ -283,7 +297,7 @@ namespace Input {
 					Runner::run("all", false, true);
 					return;
 				} else if (is_in(key, "ctrl_r")) {
-					kill(getpid(), SIGUSR2);
+					Global::reload_conf = true;
 					return;
 				} else if (key == "mouse_release") {
 					dragging_scroll = false;
@@ -504,15 +518,21 @@ namespace Input {
 				else if (is_in(key, "t", kill_key) and (Config::getB("show_detailed") or Config::getI("selected_pid") > 0)) {
 					atomic_wait(Runner::active);
 					if (Config::getB("show_detailed") and Config::getI("proc_selected") == 0 and Proc::detailed.status == "Dead") return;
+#ifdef _WIN32
+					Menu::show(Menu::Menus::SignalSend);
+#else
 					Menu::show(Menu::Menus::SignalSend, (key == "t" ? SIGTERM : SIGKILL));
+#endif
 					return;
 				}
+#ifndef _WIN32
 				else if (key == "s" and (Config::getB("show_detailed") or Config::getI("selected_pid") > 0)) {
 					atomic_wait(Runner::active);
 					if (Config::getB("show_detailed") and Config::getI("proc_selected") == 0 and Proc::detailed.status == "Dead") return;
 					Menu::show(Menu::Menus::SignalChoose);
 					return;
 				}
+#endif
 				else if (key == "N" and (Config::getB("show_detailed") or Config::getI("selected_pid") > 0)) {
 					atomic_wait(Runner::active);
 				    if (Config::getB("show_detailed") and Config::getI("proc_selected") == 0 and Proc::detailed.status == "Dead") return;

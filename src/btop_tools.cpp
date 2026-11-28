@@ -27,10 +27,16 @@ tab-size = 4
 #include <utility>
 #include <cstdlib>
 
+#ifdef _WIN32
+#include <windows.h>
+#undef ERROR
+#include "windows/btop_windows.hpp"
+#else
 #include <fcntl.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
+#endif
 
 #include "widechar_width.hpp"
 #include "btop_log.hpp"
@@ -59,6 +65,7 @@ namespace Term {
 	atomic<int> height{};
 	string current_tty;
 
+#ifndef _WIN32
 	namespace {
 		struct termios initial_settings;
 
@@ -116,6 +123,8 @@ namespace Term {
 		return false;
 	}
 
+#endif
+
 	auto get_min_size(const string& boxes) -> array<int, 2> {
         bool cpu = boxes.find("cpu") != string::npos;
         bool mem = boxes.find("mem") != string::npos;
@@ -147,6 +156,7 @@ namespace Term {
 		return { width, height };
 	}
 
+#ifndef _WIN32
 	bool init() {
 		if (not initialized) {
 			initialized = (bool)isatty(STDIN_FILENO);
@@ -180,6 +190,7 @@ namespace Term {
 			initialized = false;
 		}
 	}
+#endif
 }
 
 //? --------------------------------------------------- FUNCTIONS -----------------------------------------------------
@@ -460,7 +471,12 @@ namespace Tools {
 		auto in_time_t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
 		std::tm bt {};
 		std::stringstream ss;
+#ifdef _WIN32
+		if (localtime_s(&bt, &in_time_t) != 0) return {};
+		ss << std::put_time(&bt, strf.c_str());
+#else
 		ss << std::put_time(localtime_r(&in_time_t, &bt), strf.c_str());
+#endif
 		return ss.str();
 	}
 
@@ -571,16 +587,28 @@ namespace Tools {
 	}
 
 	string hostname() {
+#ifdef _WIN32
+		wchar_t host[MAX_COMPUTERNAME_LENGTH + 1]{};
+		DWORD length = std::size(host);
+		return GetComputerNameW(host, &length) ? Win::to_utf8(std::wstring_view(host, length)) : string{};
+#else
 		char host[HOST_NAME_MAX];
 		gethostname(host, HOST_NAME_MAX);
 		host[HOST_NAME_MAX - 1] = '\0';
 		return string{host};
+#endif
 	}
 
 	string username() {
+#ifdef _WIN32
+		wchar_t user[257]{};
+		DWORD length = std::size(user);
+		return GetUserNameW(user, &length) ? Win::to_utf8(std::wstring_view(user, length - 1)) : string{};
+#else
 		auto user = getenv("LOGNAME");
 		if (user == nullptr or strlen(user) == 0) user = getenv("USER");
 		return (user != nullptr ? user : "");
+#endif
 	}
 
 	DebugTimer::DebugTimer(string name, bool start, bool delayed_report)

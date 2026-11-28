@@ -26,7 +26,6 @@ tab-size = 4
 #include <iterator>
 #include <mutex>
 #include <optional>
-#include <pthread.h>
 #include <span>
 #include <string_view>
 #ifdef __FreeBSD__
@@ -35,7 +34,6 @@ tab-size = 4
 #include <thread>
 #include <numeric>
 #include <ranges>
-#include <unistd.h>
 #include <cmath>
 #include <iostream>
 #include <exception>
@@ -44,6 +42,16 @@ tab-size = 4
 #include <chrono>
 #include <utility>
 #include <semaphore>
+
+#ifdef _WIN32
+	#include "windows/btop_windows.hpp"
+#else
+	#include <pthread.h>
+	#if defined(__FreeBSD__) || defined(__NetBSD__)
+		#include <pthread_np.h>
+	#endif
+	#include <unistd.h>
+#endif
 
 #ifdef __APPLE__
 	#include <CoreFoundation/CoreFoundation.h>
@@ -104,7 +112,9 @@ namespace Global {
 	string fg_green = "\x1b[1;92m";
 	string fg_red = "\x1b[1;91m";
 
+#ifndef _WIN32
 	uid_t real_uid, set_uid;
+#endif
 
 	fs::path self_path;
 
@@ -118,14 +128,20 @@ namespace Global {
 	atomic<bool> resized (false);
 	atomic<bool> quitting (false);
 	atomic<bool> should_quit (false);
+#ifndef _WIN32
 	atomic<bool> should_sleep (false);
+#endif
 	atomic<bool> _runner_started (false);
 	atomic<bool> init_conf (false);
 	atomic<bool> reload_conf (false);
 }
 
 namespace Runner {
+#ifdef _WIN32
+	static std::thread worker;
+#else
 	static pthread_t runner_id;
+#endif
 } // namespace Runner
 
 //* Handler for SIGWINCH and general resizing events, does nothing if terminal hasn't been resized unless force=true
@@ -178,7 +194,10 @@ void term_resize(bool force) {
 			) << std::flush;
 
 			bool got_key = false;
-			for (; not Term::refresh() and not got_key; got_key = Input::poll(10));
+			while (not Term::refresh() and not got_key) {
+				if (Global::should_quit) clean_quit(0);
+				got_key = Input::poll(10);
+			}
 			if (got_key) {
 				auto key = Input::get();
 				if (key == "q")
@@ -213,7 +232,9 @@ void clean_quit(int sig) {
 	Global::quitting = true;
 	Runner::stop();
 	if (Global::_runner_started) {
-	#if defined __APPLE__ || defined __OpenBSD__ || defined __NetBSD__
+	#ifdef _WIN32
+		Runner::worker.join();
+	#elif defined __APPLE__ || defined __OpenBSD__ || defined __NetBSD__
 		if (pthread_join(Runner::runner_id, nullptr) != 0) {
 			Logger::warning("Failed to join _runner thread on exit!");
 		}
@@ -226,11 +247,15 @@ void clean_quit(int sig) {
 	}
 
 #ifdef GPU_SUPPORT
+	#ifdef _WIN32
+	Gpu::shutdown();
+	#else
 	Gpu::Nvml::shutdown();
 	Gpu::Rsmi::shutdown();
 	Gpu::Asysfs::shutdown();
-	#ifdef __APPLE__
+		#ifdef __APPLE__
 	Gpu::AppleSilicon::shutdown();
+		#endif
 	#endif
 #endif
 
@@ -253,13 +278,14 @@ void clean_quit(int sig) {
 
 	const auto excode = (sig != -1 ? sig : 0);
 
-#if defined __APPLE__ || defined __OpenBSD__ || defined __NetBSD__
+#if defined _WIN32 || defined __APPLE__ || defined __OpenBSD__ || defined __NetBSD__
 	_Exit(excode);
 #else
 	quick_exit(excode);
 #endif
 }
 
+#ifndef _WIN32
 //* Handler for SIGTSTP; stops threads, restores terminal and sends SIGSTOP
 static void _sleep() {
 	Runner::stop();
@@ -272,6 +298,8 @@ static void _resume() {
 	Term::init();
 	term_resize(true);
 }
+
+#endif
 
 static void _exit_handler() {
 	clean_quit(-1);
@@ -287,6 +315,7 @@ static void _crash_handler(const int sig) {
 	std::raise(sig);
 }
 
+#ifndef _WIN32
 static void _signal_handler(const int sig) {
 	switch (sig) {
 		case SIGINT:
@@ -320,6 +349,8 @@ static void _signal_handler(const int sig) {
 			break;
 	}
 }
+
+#endif
 
 //* Config init
 void init_config(bool low_color, std::optional<std::string>& filter) {
@@ -368,6 +399,7 @@ namespace Runner {
 	inline void thread_wait() { do_work.acquire(); }
 	inline void thread_trigger() { do_work.release(); }
 
+#ifndef _WIN32
 	//* Wrapper for raising privileges when using SUID bit
 	class gain_priv {
 		int status = -1;
@@ -386,10 +418,11 @@ namespace Runner {
 		gain_priv& operator=(gain_priv&& other) = delete;
 	};
 
+#endif
+
 	string output;
 	string empty_bg;
 	bool pause_output{};
-	sigset_t mask;
 	std::mutex mtx;
 
 	enum debug_actions {
@@ -454,12 +487,15 @@ namespace Runner {
 	//? ------------------------------- Secondary thread: async launcher and drawing ----------------------------------
 	static void * _runner(void *) {
 		//? Block some signals in this thread to avoid deadlock from any signal handlers trying to stop this thread
+#ifndef _WIN32
+		sigset_t mask;
 		sigemptyset(&mask);
 		// sigaddset(&mask, SIGINT);
 		// sigaddset(&mask, SIGTSTP);
 		sigaddset(&mask, SIGWINCH);
 		sigaddset(&mask, SIGTERM);
 		pthread_sigmask(SIG_BLOCK, &mask, nullptr);
+#endif
 
 		// TODO: On first glance it looks redudant with `Runner::active`.
 		std::lock_guard lock {mtx};
@@ -483,7 +519,9 @@ namespace Runner {
 			auto lck = active.lock();
 
 			//? Set effective user if SUID bit is set
+#ifndef _WIN32
 			gain_priv powers{};
+#endif
 
 			auto& conf = current_conf;
 
@@ -830,6 +868,7 @@ static auto configure_tty_mode(std::optional<bool> force_tty) {
 
 	Global::start_time = time_s();
 
+#ifndef _WIN32
 	//? Save real and effective userid's and drop privileges until needed if running with SUID bit set
 	Global::real_uid = getuid();
 	Global::set_uid = geteuid();
@@ -840,6 +879,8 @@ static auto configure_tty_mode(std::optional<bool> force_tty) {
 			clean_quit(1);
 		}
 	}
+
+#endif
 
 	Cli::Cli cli;
 	{
@@ -860,11 +901,9 @@ static auto configure_tty_mode(std::optional<bool> force_tty) {
 	Global::debug = cli.debug;
 
 	{
-		const auto config_dir = Config::get_config_dir();
-
 		if (cli.config_file.has_value()) {
 			Config::conf_file = cli.config_file.value();
-		} else if (config_dir.has_value()) {
+		} else if (const auto config_dir = Config::get_config_dir(); config_dir.has_value()) {
 			Config::conf_dir = config_dir.value();
 			Config::conf_file = Config::conf_dir / "btop.conf";
 
@@ -885,7 +924,9 @@ static auto configure_tty_mode(std::optional<bool> force_tty) {
 	}
 
 	//? Try to find global btop theme path relative to binary path
-#ifdef __linux__
+#ifdef _WIN32
+	Global::self_path = Win::get_executable_dir();
+#elif defined(__linux__)
 	{ 	std::error_code ec;
 		Global::self_path = fs::read_symlink("/proc/self/exe", ec).remove_filename();
 	}
@@ -912,8 +953,15 @@ static auto configure_tty_mode(std::optional<bool> force_tty) {
 #endif
 	if (std::error_code ec; not Global::self_path.empty()) {
 		Theme::theme_dir = fs::canonical(Global::self_path / "../share/btop/themes", ec);
-		if (ec or not fs::is_directory(Theme::theme_dir) or access(Theme::theme_dir.c_str(), R_OK) == -1) Theme::theme_dir.clear();
+		if (ec or not fs::is_directory(Theme::theme_dir, ec)) Theme::theme_dir.clear();
+#ifdef _WIN32
+		if (Theme::theme_dir.empty()) {
+			const auto adjacent = Global::self_path / "btop-themes";
+			if (fs::is_directory(adjacent, ec)) Theme::theme_dir = adjacent;
+		}
+#endif
 	}
+#ifndef _WIN32
 	//? If relative path failed, check two most common absolute paths
 	if (Theme::theme_dir.empty()) {
 		for (auto theme_path : {"/usr/local/share/btop/themes", "/usr/share/btop/themes"}) {
@@ -924,16 +972,21 @@ static auto configure_tty_mode(std::optional<bool> force_tty) {
 		}
 	}
 
+#endif
+
 	//? Set custom themes directory from command line if provided
 	if (cli.themes_dir.has_value()) {
 		Theme::custom_theme_dir = cli.themes_dir.value();
-		Logger::info("Using custom themes directory: {}", Theme::custom_theme_dir.string());
+		Logger::info("Using custom themes directory: {}", Tools::path_to_utf8(Theme::custom_theme_dir));
 	}
 
 	//? Config init
 	init_config(cli.low_color, cli.filter);
 
 	//? Try to find and set a UTF-8 locale
+#ifdef _WIN32
+	std::setlocale(LC_CTYPE, ".UTF-8");
+#else
 	if (std::setlocale(LC_ALL, "") != nullptr and not std::string_view { std::setlocale(LC_ALL, "") }.contains(";")
 	and str_to_upper(s_replace((string)std::setlocale(LC_ALL, ""), "-", "")).ends_with("UTF8")) {
 		Logger::debug("Using locale {}", std::locale().name());
@@ -1001,6 +1054,8 @@ static auto configure_tty_mode(std::optional<bool> force_tty) {
 		}
 	}
 
+#endif
+
 	//? Initialize terminal and set options
 	if (not Term::init()) {
 		Global::exit_error_msg = "No tty detected!\nbtop++ needs an interactive shell to run.";
@@ -1046,19 +1101,33 @@ static auto configure_tty_mode(std::optional<bool> force_tty) {
 
 	//? Setup signal handlers for CTRL-C, CTRL-Z, resume and terminal resize
 	std::atexit(_exit_handler);
+#ifndef _WIN32
 	std::signal(SIGINT, _signal_handler);
 	std::signal(SIGTSTP, _signal_handler);
 	std::signal(SIGCONT, _signal_handler);
 	std::signal(SIGWINCH, _signal_handler);
 	std::signal(SIGUSR1, _signal_handler);
 	std::signal(SIGUSR2, _signal_handler);
+#endif
 	// Add crash handlers to restore terminal on crash
 	std::signal(SIGSEGV, _crash_handler);
 	std::signal(SIGABRT, _crash_handler);
+#ifndef _WIN32
 	std::signal(SIGTRAP, _crash_handler);
 	std::signal(SIGBUS, _crash_handler);
+#endif
 	std::signal(SIGILL, _crash_handler);
 
+#ifdef _WIN32
+	try {
+		Runner::worker = std::thread(Runner::_runner, nullptr);
+		Global::_runner_started = true;
+	}
+	catch (const std::system_error& e) {
+		Global::exit_error_msg = fmt::format("Failed to create runner thread: {}", e.what());
+		clean_quit(1);
+	}
+#else
 	sigset_t mask;
 	sigemptyset(&mask);
 	sigaddset(&mask, SIGUSR1);
@@ -1072,6 +1141,8 @@ static auto configure_tty_mode(std::optional<bool> force_tty) {
 		Global::_runner_started = true;
 	}
 
+#endif
+
 	//? Calculate sizes of all boxes
 	Config::presetsValid(Config::getS("presets"));
 	if (cli.preset.has_value()) {
@@ -1082,9 +1153,13 @@ static auto configure_tty_mode(std::optional<bool> force_tty) {
 	{
 		const auto [x, y] = Term::get_min_size(Config::getS("shown_boxes"));
 		if (Term::height < y or Term::width < x) {
+#ifndef _WIN32
 			pthread_sigmask(SIG_SETMASK, &Input::signal_mask, &mask);
+#endif
 			term_resize(true);
+#ifndef _WIN32
 			pthread_sigmask(SIG_SETMASK, &mask, nullptr);
+#endif
 			Global::resized = false;
 		}
 
@@ -1114,10 +1189,12 @@ static auto configure_tty_mode(std::optional<bool> force_tty) {
 			else if (Global::should_quit) {
 				clean_quit(0);
 			}
+#ifndef _WIN32
 			else if (Global::should_sleep) {
 				Global::should_sleep = false;
 				_sleep();
 			}
+#endif
 			//? Hot reload config from CTRL + R or SIGUSR2
 			else if (Global::reload_conf) {
 				Global::reload_conf = false;
